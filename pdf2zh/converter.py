@@ -116,7 +116,7 @@ class PDFConverterEx(PDFConverter):
 
 
 class Paragraph:
-    def __init__(self, y, x, x0, x1, y0, y1, size, brk):
+    def __init__(self, y, x, x0, x1, y0, y1, size, brk, ncolor=None):
         self.y: float = y  # 初始纵坐标
         self.x: float = x  # 初始横坐标
         self.x0: float = x0  # 左边界
@@ -125,6 +125,7 @@ class Paragraph:
         self.y1: float = y1  # 下边界
         self.size: float = size  # 字体大小
         self.brk: bool = brk  # 换行标记
+        self.ncolor = ncolor  # 文字颜色
 
 
 # fmt: off
@@ -288,7 +289,7 @@ class TranslateConverter(PDFConverterEx):
                             pstk[-1].brk = True
                     else:                           # 根据当前字符构建一个新的段落
                         sstk.append("")
-                        pstk.append(Paragraph(child.y0, child.x0, child.x0, child.x0, child.y0, child.y1, child.size, False))
+                        pstk.append(Paragraph(child.y0, child.x0, child.x0, child.x0, child.y0, child.y1, child.size, False, child.graphicstate.ncolor))
                 if not cur_v:                                               # 文字入栈
                     if (                                                    # 根据当前字符修正段落属性
                         child.size > pstk[-1].size                          # 1. 当前字符比段落字体大
@@ -381,8 +382,17 @@ class TranslateConverter(PDFConverterEx):
         _x, _y = 0, 0
         ops_list = []
 
-        def gen_op_txt(font, size, x, y, rtxt):
-            return f"/{font} {size:f} Tf 1 0 0 1 {x:f} {y:f} Tm [<{rtxt}>] TJ "
+        def gen_op_txt(font, size, x, y, rtxt, color=None):
+            color_cmd = ""
+            if color is not None:
+                if isinstance(color, tuple) and len(color) >= 3:
+                    # RGB颜色
+                    r, g, b = color[0], color[1], color[2]
+                    color_cmd = f"{r:f} {g:f} {b:f} rg "
+                elif isinstance(color, (int, float)):
+                    # 灰度颜色
+                    color_cmd = f"{color:f} g "
+            return f"{color_cmd}/{font} {size:f} Tf 1 0 0 1 {x:f} {y:f} Tm [<{rtxt}>] TJ "
 
         def gen_op_line(x, y, xlen, ylen, linewidth):
             return f"ET q 1 0 0 1 {x:f} {y:f} cm [] 0 d 0 J {linewidth:f} w 0 0 m {xlen:f} {ylen:f} l S Q BT "
@@ -447,7 +457,8 @@ class TranslateConverter(PDFConverterEx):
                             "x": tx,
                             "dy": 0,
                             "rtxt": raw_string(fcur, cstk),
-                            "lidx": lidx
+                            "lidx": lidx,
+                            "color": pstk[id].ncolor
                         })
                         cstk = ""
                 if brk and x + adv > x1 + 0.1 * size:  # 到达右边界且原文段落存在换行
@@ -466,7 +477,8 @@ class TranslateConverter(PDFConverterEx):
                             "x": x + vch.x0 - var[vid][0].x0,
                             "dy": fix + vch.y0 - var[vid][0].y0,
                             "rtxt": raw_string(self.fontid[vch.font], vc),
-                            "lidx": lidx
+                            "lidx": lidx,
+                            "color": vch.graphicstate.ncolor
                         })
                         if log.isEnabledFor(logging.DEBUG):
                             lstk.append(LTLine(0.1, (_x, _y), (x + vch.x0 - var[vid][0].x0, fix + y + vch.y0 - var[vid][0].y0)))
@@ -506,7 +518,8 @@ class TranslateConverter(PDFConverterEx):
                     "x": tx,
                     "dy": 0,
                     "rtxt": raw_string(fcur, cstk),
-                    "lidx": lidx
+                    "lidx": lidx,
+                    "color": pstk[id].ncolor
                 })
 
             line_height = default_line_height
@@ -516,7 +529,7 @@ class TranslateConverter(PDFConverterEx):
 
             for vals in ops_vals:
                 if vals["type"] == OpType.TEXT:
-                    ops_list.append(gen_op_txt(vals["font"], vals["size"], vals["x"], vals["dy"] + y - vals["lidx"] * size * line_height, vals["rtxt"]))
+                    ops_list.append(gen_op_txt(vals["font"], vals["size"], vals["x"], vals["dy"] + y - vals["lidx"] * size * line_height, vals["rtxt"], vals.get("color")))
                 elif vals["type"] == OpType.LINE:
                     ops_list.append(gen_op_line(vals["x"], vals["dy"] + y - vals["lidx"] * size * line_height, vals["xlen"], vals["ylen"], vals["linewidth"]))
 
